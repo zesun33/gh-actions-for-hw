@@ -13,7 +13,7 @@ inputs:
   image:
     description: "Container image with ngspice"
     required: false
-    default: "ghcr.io/zesun33/spice:latest"
+    default: "ghcr.io/zesun33/spice@sha256:e9ff11336c8404b93ffbf7754c5ec2233aa17222e006e3cc873704eb2c23af76"
 
 runs:
   using: composite

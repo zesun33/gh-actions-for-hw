@@ -1,5 +1,5 @@
 name: "OpenROAD place and route"
-description: "Floorplan, place, route, and STA a gate-level netlist with OpenROAD (liberty-mapped netlists only)"
+description: "Floorplan, place, globally route and check estimated setup timing on a gate-level netlist with OpenROAD (liberty-mapped netlists only)"
 author: "Md Zesun Ahmed Mia"
 
 inputs:
@@ -18,6 +18,10 @@ inputs:
   liberty-file:
     description: "Liberty (.lib) path (workspace-relative)"
     required: true
+  clock-port:
+    description: "Single named clock input. Specify exactly one of clock-port or sdc-file."
+    required: false
+    default: ""
   clock-period-ns:
     description: "Target clock period in ns (used when sdc-file is empty)"
     required: false
@@ -41,15 +45,15 @@ inputs:
   image:
     description: "Container image with OpenROAD"
     required: false
-    default: "ghcr.io/zesun33/asic:latest"
+    default: "ghcr.io/zesun33/asic@sha256:3b828d9366fd4c89208577328ac625bbf97a70e73483b450d03c9c3601736576"
 
 outputs:
   wns:
-    description: "Worst negative slack in ns (0.0 when unparseable)"
+    description: "Worst negative slack in ns (estimated max paths, required)"
     value: ${{ steps.pnr.outputs.wns }}
   def-file:
-    description: "Routed DEF path as requested"
-    value: ${{ inputs.output-def }}
+    description: "Fresh DEF after global routing and successful timing checks"
+    value: ${{ steps.pnr.outputs.def-file }}
 
 runs:
   using: composite
@@ -57,42 +61,17 @@ runs:
     - name: Place and route with OpenROAD
       id: pnr
       shell: bash
-      run: |
-        set -o pipefail
-        if [ -n "${{ inputs.sdc-file }}" ]; then
-          SDC='read_sdc "${{ inputs.sdc-file }}"'
-        else
-          SDC='create_clock -name core_clock -period ${{ inputs.clock-period-ns }} [lindex [all_inputs] 0]'
-        fi
-        UTIL_PCT=$(python3 -c "print(round(float('${{ inputs.utilization }}') * 100))")
-        # Deliberately UNQUOTED heredoc: $SDC/$UTIL_PCT must expand here.
-        # Keep all other Tcl $variables out of the template (bake values).
-        cat > /tmp/hw_ci_pnr.tcl <<EOF
-        read_lef "${{ inputs.tech-lef }}"
-        read_lef "${{ inputs.macro-lef }}"
-        read_liberty "${{ inputs.liberty-file }}"
-        read_verilog "${{ inputs.netlist }}"
-        link_design "${{ inputs.top-module }}"
-        $SDC
-        initialize_floorplan -site "${{ inputs.site-name }}" -utilization $UTIL_PCT -aspect_ratio 1.0 -core_space 2.0
-        make_tracks
-        place_pins -hor_layer metal3 -ver_layer metal2
-        global_placement
-        detailed_placement
-        global_route
-        estimate_parasitics -placement
-        report_wns
-        report_tns
-        write_def "${{ inputs.output-def }}"
-        puts "PNR_COMPLETE"
-        EOF
-        LOG=$(docker run --rm \
-          -v "${{ github.workspace }}:/workspace:Z" \
-          -w /workspace \
-          -v /tmp/hw_ci_pnr.tcl:/tmp/hw_ci_pnr.tcl:ro,Z \
-          "${{ inputs.image }}" \
-          openroad -no_splash -exit /tmp/hw_ci_pnr.tcl 2>&1 | tee /dev/stderr)
-        echo "$LOG" | grep -q "PNR_COMPLETE" || { echo "::error::OpenROAD flow did not complete"; exit 1; }
-        test -s "${{ github.workspace }}/${{ inputs.output-def }}" || { echo "::error::routed DEF missing (design likely failed to link)"; exit 1; }
-        WNS=$(echo "$LOG" | grep -m1 -oiE "wns +(-?[0-9.]+)" | grep -oE -- "-?[0-9.]+" | head -n 1 || echo 0.0)
-        echo "wns=${WNS:-0.0}" >> "$GITHUB_OUTPUT"
+      env:
+        PNR_NETLIST: ${{ inputs.netlist }}
+        PNR_TOP_MODULE: ${{ inputs.top-module }}
+        PNR_TECH_LEF: ${{ inputs.tech-lef }}
+        PNR_MACRO_LEF: ${{ inputs.macro-lef }}
+        PNR_LIBERTY_FILE: ${{ inputs.liberty-file }}
+        PNR_CLOCK_PORT: ${{ inputs.clock-port }}
+        PNR_CLOCK_PERIOD_NS: ${{ inputs.clock-period-ns }}
+        PNR_SDC_FILE: ${{ inputs.sdc-file }}
+        PNR_UTILIZATION: ${{ inputs.utilization }}
+        PNR_SITE_NAME: ${{ inputs.site-name }}
+        PNR_OUTPUT_DEF: ${{ inputs.output-def }}
+        PNR_IMAGE: ${{ inputs.image }}
+      run: python3 "$GITHUB_ACTION_PATH/run.py"

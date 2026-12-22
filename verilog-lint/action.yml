@@ -13,7 +13,7 @@ inputs:
   image:
     description: "Container image with the Verilog toolchain"
     required: false
-    default: "ghcr.io/zesun33/verilog:latest"
+    default: "ghcr.io/zesun33/verilog@sha256:ccd87b43decb8217cffb24565038c7120656833f0014086f5ddc768d710598c0"
 
 runs:
   using: composite

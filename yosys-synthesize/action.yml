@@ -24,7 +24,7 @@ inputs:
   image:
     description: "Container image with Yosys"
     required: false
-    default: "ghcr.io/zesun33/asic:latest"
+    default: "ghcr.io/zesun33/asic@sha256:3b828d9366fd4c89208577328ac625bbf97a70e73483b450d03c9c3601736576"
 
 outputs:
   cells:

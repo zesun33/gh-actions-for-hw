@@ -91,6 +91,8 @@ jobs:
             curl -sL "$PLAT_BASE/$PLAT_REF/platforms/nangate45/$f" -o "pdk/$f"
           done
           test -s pdk/NangateOpenCellLibrary_typical.lib
+      - name: Timing gate regressions (including live negative controls)
+        run: NANGATE45_DIR=pdk python3 -B openroad-pnr/test_run.py -v
       - name: Synth mapped netlist
         uses: ./yosys-synthesize
         with:
@@ -108,19 +110,23 @@ jobs:
           tech-lef: pdk/NangateOpenCellLibrary.tech.lef
           macro-lef: pdk/NangateOpenCellLibrary.macro.lef
           liberty-file: pdk/NangateOpenCellLibrary_typical.lib
+          clock-port: clk
           clock-period-ns: "2.0"
           utilization: "0.4"
           output-def: routed.def
       - name: Assert timing and artifact
         run: |
           test -s routed.def || { echo "::error::routed.def missing"; exit 1; }
-          echo "WNS=${{ steps.pnr.outputs.wns }}"
+          test "${{ steps.pnr.outputs.def-file }}" = routed.def
+          test "${{ steps.pnr.outputs.wns }}" = 0.000000
 
   cocotb:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+      - name: Check JUnit parser
+        run: python3 -B cocotb-test/test_regression.py -v
       - name: Run DFF regression
         id: tb
         uses: ./cocotb-test
@@ -129,17 +135,38 @@ jobs:
           toplevel: dff
           python-module: test_dff
           working-directory: fixtures
-      - name: Show summary
-        run: echo "${{ steps.tb.outputs.tests }}"
+      - name: Require two passing DFF tests
+        run: test "${{ steps.tb.outputs.tests }}" = "TESTS=2 PASS=2 FAIL=0 SKIP=0"
+      - name: Reject an intentional assertion failure despite previous passing XML
+        id: broken
+        continue-on-error: true
+        uses: ./cocotb-test
+        with:
+          verilog-sources: dff.v
+          toplevel: dff
+          python-module: test_dff_failure
+          working-directory: fixtures
+      - name: Check negative control
+        if: steps.broken.outcome != 'failure' || steps.broken.outputs.tests != ''
+        run: exit 1
 
   spice:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Clear previous fixture output
+        run: rm -f rc_out.txt
       - name: Run RC filter
         uses: ./spice-simulate
         with:
           netlist: fixtures/rc_filter.cir
-      - name: Assert waveform data
-        run: test -s rc_out.txt || { echo "::error::rc_out.txt missing"; exit 1; }
+      - name: Check first pulse against the 1 us RC time constant
+        run: |
+          python3 - <<'PY'
+          import math
+          samples = [tuple(map(float, line.split())) for line in open("rc_out.txt") if line.strip()]
+          time, voltage = min(samples, key=lambda point: abs(point[0] - 50e-9))
+          if not (abs(time - 50e-9) <= 1e-9 and abs(voltage - (1 - math.exp(-0.05))) <= 0.002):
+              raise SystemExit(f"Unexpected first pulse at {time}s, {voltage}V")
+          PY

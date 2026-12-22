@@ -25,8 +25,8 @@ module counter_tb;
         enable = 1;
 
         #50;
-        if (count == 8'd0) begin
-            $fatal(1, "FAIL: Counter did not increment!");
+        if (count !== 8'd5) begin
+            $fatal(1, "FAIL: expected count=5, got %0d", count);
         end
 
         $display("PASS: Counter testbench completed successfully with count=%0d", count);
